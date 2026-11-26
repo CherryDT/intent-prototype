@@ -5,20 +5,16 @@ export const STORAGE_KEYS = {
   SESSION_HISTORY: 'intent_session_history'
 };
 
+export const DEFAULT_MODEL = 'gpt-6-luna';
+
 export const DEFAULT_SETTINGS = {
   apiKey: '',
-  model: 'gemini-2.5-flash',
+  model: DEFAULT_MODEL,
   distractionThresholdSec: 60,
   breakDurationSec: 300,
   inPageIntervention: true,
   notificationsEnabled: true
 };
-
-export const MODEL_PRESETS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.0-flash'
-];
 
 export const THRESHOLD_PRESETS_SEC = [5, 15, 30, 60, 120, 300];
 

@@ -1,29 +1,30 @@
-import { SYSTEM_INSTRUCTION } from './constants.js';
+import { DEFAULT_MODEL, SYSTEM_INSTRUCTION } from './constants.js';
 
-const GEMINI_ENDPOINT_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const OPENAI_ENDPOINT = 'https://api.openai.com/v1/responses';
 const REQUEST_TIMEOUT_MS = 18000;
 
 const RESPONSE_SCHEMA = {
-  type: 'OBJECT',
+  type: 'object',
+  additionalProperties: false,
   properties: {
     classification: {
-      type: 'STRING',
+      type: 'string',
       enum: ['relevant', 'distracting', 'uncertain']
     },
     relevanceScore: {
-      type: 'INTEGER'
+      type: 'integer'
     },
     confidence: {
-      type: 'NUMBER'
+      type: 'number'
     },
     activitySummary: {
-      type: 'STRING'
+      type: 'string'
     },
     reason: {
-      type: 'STRING'
+      type: 'string'
     },
     suggestedAction: {
-      type: 'STRING'
+      type: 'string'
     }
   },
   required: [
@@ -65,111 +66,109 @@ function parseApiError(status, bodyText) {
 
   if (status === 400) {
     if (/api key/i.test(detail)) {
-      return 'Invalid Gemini API key. Check your key in Settings.';
+      return 'Invalid OpenAI API key. Check your key in Settings.';
     }
-    return detail ? `Bad request: ${detail}` : 'Invalid request sent to Gemini API.';
+    return detail ? `Bad request: ${detail}` : 'Invalid request sent to OpenAI API.';
   }
   if (status === 401 || status === 403) {
-    return 'API key unauthorized or invalid. Verify your Gemini API key in Settings.';
+    return 'API key unauthorized or invalid. Verify your OpenAI API key in Settings.';
   }
   if (status === 404) {
-    return 'Selected Gemini model was not found. Try gemini-2.5-flash in Settings.';
+    return 'Selected OpenAI model was not found. Check the model name and your project’s access.';
   }
   if (status === 429) {
-    return 'Gemini rate limit reached. Waiting before retrying.';
+    return 'OpenAI rate limit reached. Waiting before retrying.';
   }
   if (status >= 500) {
-    return 'Gemini API is temporarily unavailable. Please try again shortly.';
+    return 'OpenAI API is temporarily unavailable. Please try again shortly.';
   }
-  return detail || `Gemini API error (HTTP ${status}).`;
+  return detail || `OpenAI API error (HTTP ${status}).`;
 }
 
-function shouldUseThinkingConfig(model) {
-  return /gemini-2\.5/i.test(model || '');
-}
-
-async function callGeminiRaw({ apiKey, model, userPrompt, useThinkingBudget }) {
-  const cleanKey = (apiKey || '').trim();
-  const cleanModel = (model || 'gemini-2.5-flash').trim();
+async function callOpenAI({ apiKey, model, userPrompt }) {
+  const cleanKey = apiKey?.trim();
+  const cleanModel = model?.trim() || DEFAULT_MODEL;
 
   if (!cleanKey) {
-    throw new Error('Gemini API key is missing. Add it in Settings.');
-  }
-
-  const url = `${GEMINI_ENDPOINT_BASE}/${encodeURIComponent(cleanModel)}:generateContent`;
-  const generationConfig = {
-    temperature: 0.1,
-    maxOutputTokens: 350,
-    responseMimeType: 'application/json',
-    responseSchema: RESPONSE_SCHEMA
-  };
-
-  if (useThinkingBudget) {
-    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    throw new Error('OpenAI API key is missing. Add it in Settings.');
   }
 
   const payload = {
-    systemInstruction: {
-      parts: [{ text: SYSTEM_INSTRUCTION }]
-    },
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: userPrompt }]
+    model: cleanModel,
+    instructions: SYSTEM_INSTRUCTION,
+    input: userPrompt,
+    store: false,
+    max_output_tokens: 1024,
+    text: {
+      format: {
+        type: 'json_schema',
+        name: 'activity_classification',
+        strict: true,
+        schema: RESPONSE_SCHEMA
       }
-    ],
-    generationConfig
+    }
   };
+
+  if (cleanModel === DEFAULT_MODEL) {
+    payload.reasoning = { effort: 'none' };
+  }
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   let response;
+  let bodyText;
   try {
-    response = await fetch(url, {
+    response = await fetch(OPENAI_ENDPOINT, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-goog-api-key': cleanKey
+        Authorization: `Bearer ${cleanKey}`
       },
       body: JSON.stringify(payload),
       signal: controller.signal
     });
+    bodyText = await response.text();
   } catch (err) {
-    clearTimeout(timeoutId);
     if (err?.name === 'AbortError') {
-      throw new Error('Gemini request timed out. Check your internet connection.');
+      throw new Error('OpenAI request timed out. Check your internet connection.');
     }
-    throw new Error('Network error reaching Gemini API. Check your connection.');
+    throw new Error('Network error reaching OpenAI API. Check your connection.');
+  } finally {
+    clearTimeout(timeoutId);
   }
 
-  clearTimeout(timeoutId);
-  const bodyText = await response.text();
-
   if (!response.ok) {
-    const error = new Error(parseApiError(response.status, bodyText));
-    error.status = response.status;
-    error.rawDetail = bodyText;
-    throw error;
+    throw new Error(parseApiError(response.status, bodyText));
   }
 
   let data;
   try {
     data = JSON.parse(bodyText);
   } catch {
-    throw new Error('Received malformed JSON from Gemini API.');
+    throw new Error('Received malformed JSON from OpenAI API.');
   }
 
-  const textPart = data?.candidates?.[0]?.content?.parts
-    ?.map((part) => (typeof part.text === 'string' ? part.text : ''))
+  if (data?.status !== 'completed') {
+    throw new Error('OpenAI did not complete the classification.');
+  }
+
+  const content = (data.output || [])
+    .filter((item) => item.type === 'message')
+    .flatMap((item) => item.content || []);
+  if (content.some((part) => part.type === 'refusal')) {
+    throw new Error('OpenAI declined to classify this page.');
+  }
+
+  const text = content
+    .filter((part) => part.type === 'output_text')
+    .map((part) => part.text)
     .join('')
     .trim();
-
-  if (!textPart) {
-    throw new Error('Gemini returned an empty response.');
+  if (!text) {
+    throw new Error('OpenAI returned an empty response.');
   }
-
-  return textPart;
+  return text;
 }
 
 function validateClassificationPayload(rawText) {
@@ -182,16 +181,16 @@ function validateClassificationPayload(rawText) {
   try {
     parsed = JSON.parse(cleaned);
   } catch {
-    throw new Error('Gemini returned non-JSON classification output.');
+    throw new Error('OpenAI returned non-JSON classification output.');
   }
 
   if (!parsed || typeof parsed !== 'object') {
-    throw new Error('Invalid classification structure from Gemini.');
+    throw new Error('Invalid classification structure from OpenAI.');
   }
 
   const validClasses = new Set(['relevant', 'distracting', 'uncertain']);
   if (!validClasses.has(parsed.classification)) {
-    throw new Error('Gemini returned an unrecognized classification value.');
+    throw new Error('OpenAI returned an unrecognized classification value.');
   }
 
   return {
@@ -224,30 +223,11 @@ export async function classifyActivity({ apiKey, model, goal, pageContext }) {
     JSON.stringify(structuredInput)
   ].join('\n');
 
-  const tryThinking = shouldUseThinkingConfig(model);
-  try {
-    const raw = await callGeminiRaw({
-      apiKey,
-      model,
-      userPrompt,
-      useThinkingBudget: tryThinking
-    });
-    return validateClassificationPayload(raw);
-  } catch (err) {
-    if (tryThinking && err.status === 400 && /thinking/i.test(err.rawDetail || err.message || '')) {
-      const rawRetry = await callGeminiRaw({
-        apiKey,
-        model,
-        userPrompt,
-        useThinkingBudget: false
-      });
-      return validateClassificationPayload(rawRetry);
-    }
-    throw err;
-  }
+  const raw = await callOpenAI({ apiKey, model, userPrompt });
+  return validateClassificationPayload(raw);
 }
 
-export async function testGeminiConnection({ apiKey, model }) {
+export async function testOpenAIConnection({ apiKey, model }) {
   const start = Date.now();
   const result = await classifyActivity({
     apiKey,
@@ -265,7 +245,7 @@ export async function testGeminiConnection({ apiKey, model }) {
   });
   return {
     ok: true,
-    model: (model || 'gemini-2.5-flash').trim(),
+    model: model?.trim() || DEFAULT_MODEL,
     latencyMs: Date.now() - start,
     sampleClassification: result.classification
   };

@@ -5,7 +5,7 @@ import {
   MESSAGES,
   LIMITS
 } from './shared/constants.js';
-import { classifyActivity, testGeminiConnection } from './shared/gemini.js';
+import { classifyActivity, testOpenAIConnection } from './shared/openai.js';
 
 let stateQueue = Promise.resolve();
 const inFlightRequests = new Set();
@@ -22,7 +22,13 @@ function generateId(prefix) {
 
 async function getSettings() {
   const data = await chrome.storage.local.get(STORAGE_KEYS.SETTINGS);
-  return { ...DEFAULT_SETTINGS, ...(data[STORAGE_KEYS.SETTINGS] || {}) };
+  const saved = data[STORAGE_KEYS.SETTINGS] || {};
+  const settings = { ...DEFAULT_SETTINGS, ...saved };
+  if (saved.provider !== 'openai') {
+    settings.apiKey = DEFAULT_SETTINGS.apiKey;
+    settings.model = DEFAULT_SETTINGS.model;
+  }
+  return settings;
 }
 
 async function saveSettings(partial) {
@@ -30,6 +36,7 @@ async function saveSettings(partial) {
   const next = {
     ...current,
     ...partial,
+    provider: 'openai',
     apiKey: typeof partial.apiKey === 'string' ? partial.apiKey.trim() : current.apiKey,
     model: typeof partial.model === 'string' && partial.model.trim()
       ? partial.model.trim()
@@ -528,7 +535,7 @@ async function beginEvaluatingTab(tab, windowId, contextOverride = null) {
         relevanceScore: null,
         confidence: null,
         activitySummary: `using ${hostname || 'a private service'}`,
-        reason: 'Sensitive site detected (webmail, banking, or messaging). Content is not sent to Gemini.',
+        reason: 'Sensitive site detected (webmail, banking, or messaging). Content is not sent to OpenAI.',
         suggestedAction: '',
         error: null,
         isRestricted: false,
@@ -720,7 +727,7 @@ async function beginEvaluatingTab(tab, windowId, contextOverride = null) {
     return;
   }
 
-  // Perform Gemini network call outside the state lock
+  // Perform OpenAI network call outside the state lock
   let classificationResult = null;
   let apiError = null;
   try {
@@ -731,7 +738,7 @@ async function beginEvaluatingTab(tab, windowId, contextOverride = null) {
       pageContext: requestToRun.context
     });
   } catch (err) {
-    apiError = err?.message || 'Failed to classify page with Gemini.';
+    apiError = err?.message || 'Failed to classify page with OpenAI.';
   } finally {
     inFlightRequests.delete(requestToRun.flightKey);
   }
@@ -1145,7 +1152,7 @@ async function handleMessage(message, sender) {
         ? message.model.trim()
         : settings.model;
       try {
-        const result = await testGeminiConnection({ apiKey, model });
+        const result = await testOpenAIConnection({ apiKey, model });
         return { ok: true, ...result };
       } catch (err) {
         return { ok: false, error: err?.message || 'Connection test failed.' };
@@ -1161,7 +1168,7 @@ async function handleMessage(message, sender) {
       const response = await withStateLock(async () => {
         const settings = await getSettings();
         if (!settings.apiKey) {
-          return { ok: false, error: 'Add your Gemini API key in Settings first.' };
+          return { ok: false, error: 'Add your OpenAI API key in Settings first.' };
         }
         const now = Date.now();
         const session = {

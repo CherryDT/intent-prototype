@@ -42,7 +42,7 @@
       <div class="setup-intro">
         <h1>Welcome to Intent</h1>
         <p class="muted">
-          Connect your Gemini API key so Intent can understand whether your current page supports your goal.
+          Connect your OpenAI API key so Intent can understand whether your current page supports your goal.
         </p>
       </div>
 
@@ -51,21 +51,21 @@
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
         </svg>
         <p>
-          Page summaries are sent to Gemini <strong>only while a focus session is active</strong>. Your key stays in local Chrome storage, and sensitive sites like webmail, banking, and messaging are skipped.
+          Page summaries are sent to OpenAI <strong>only while a focus session is active</strong>. Your key stays in local Chrome storage, and sensitive sites like webmail, banking, and messaging are skipped.
         </p>
       </div>
 
       <div class="field-group">
-        <label for="setupApiKey">Gemini API key</label>
+        <label for="setupApiKey">OpenAI API key</label>
         <div class="input-with-action">
-          <input id="setupApiKey" type="password" placeholder="AIza..." autocomplete="off" spellcheck="false">
+          <input id="setupApiKey" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
           <button id="setupRevealBtn" class="inline-btn" type="button" aria-label="Reveal API key">Show</button>
         </div>
       </div>
 
       <div class="field-group">
         <label for="setupModel">Model</label>
-        <input id="setupModel" type="text" list="geminiModels" value="gemini-2.5-flash" autocomplete="off" spellcheck="false">
+        <input id="setupModel" type="text" autocomplete="off" spellcheck="false">
       </div>
 
       <div id="setupStatus" class="status-banner hidden" role="status" aria-live="polite"></div>
@@ -261,16 +261,16 @@
     <main id="viewSettings" class="view hidden" aria-label="Settings">
       <div class="settings-section">
         <div class="field-group">
-          <label for="settingsApiKey">Gemini API key</label>
+          <label for="settingsApiKey">OpenAI API key</label>
           <div class="input-with-action">
-            <input id="settingsApiKey" type="password" placeholder="AIza..." autocomplete="off" spellcheck="false">
+            <input id="settingsApiKey" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
             <button id="settingsRevealBtn" class="inline-btn" type="button">Show</button>
           </div>
         </div>
 
         <div class="field-group">
-          <label for="settingsModel">Gemini model</label>
-          <input id="settingsModel" type="text" list="geminiModels" autocomplete="off" spellcheck="false">
+          <label for="settingsModel">OpenAI model</label>
+          <input id="settingsModel" type="text" autocomplete="off" spellcheck="false">
         </div>
 
         <div class="inline-actions">
@@ -350,11 +350,6 @@
       </footer>
     </main>
 
-    <datalist id="geminiModels">
-      <option value="gemini-2.5-flash"></option>
-      <option value="gemini-2.5-flash-lite"></option>
-      <option value="gemini-2.0-flash"></option>
-    </datalist>
   </div>
 
   <script type="module" src="popup.js"></script>

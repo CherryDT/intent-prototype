@@ -1,4 +1,4 @@
-import { MESSAGES } from './shared/constants.js';
+import { DEFAULT_MODEL, MESSAGES } from './shared/constants.js';
 
 const RING_CIRCUMFERENCE = 2 * Math.PI * 40;
 
@@ -375,7 +375,7 @@ function populateSettingsForm() {
     return;
   }
   els.settingsApiKey.value = s.apiKey || '';
-  els.settingsModel.value = s.model || 'gemini-2.5-flash';
+  els.settingsModel.value = s.model || DEFAULT_MODEL;
 
   const threshSec = s.distractionThresholdSec || 60;
   if (threshSec >= 60 && threshSec % 60 === 0) {
@@ -438,7 +438,7 @@ function render() {
   if (!hasKey) {
     els.viewSetup.classList.remove('hidden');
     els.brandTagline.classList.remove('hidden');
-    els.setupModel.value = state.settings?.model || 'gemini-2.5-flash';
+    els.setupModel.value = state.settings?.model || DEFAULT_MODEL;
     return;
   }
 
@@ -503,9 +503,9 @@ els.setupRevealBtn.addEventListener('click', () => {
 
 els.setupTestBtn.addEventListener('click', async () => {
   const apiKey = els.setupApiKey.value.trim();
-  const model = els.setupModel.value.trim() || 'gemini-2.5-flash';
+  const model = els.setupModel.value.trim() || DEFAULT_MODEL;
   if (!apiKey) {
-    showBanner(els.setupStatus, 'Enter your Gemini API key first.', 'error');
+    showBanner(els.setupStatus, 'Enter your OpenAI API key first.', 'error');
     return;
   }
   els.setupTestBtn.disabled = true;
@@ -521,9 +521,9 @@ els.setupTestBtn.addEventListener('click', async () => {
 
 els.setupSaveBtn.addEventListener('click', async () => {
   const apiKey = els.setupApiKey.value.trim();
-  const model = els.setupModel.value.trim() || 'gemini-2.5-flash';
+  const model = els.setupModel.value.trim() || DEFAULT_MODEL;
   if (!apiKey) {
-    showBanner(els.setupStatus, 'Please enter a valid Gemini API key.', 'error');
+    showBanner(els.setupStatus, 'Please enter a valid OpenAI API key.', 'error');
     return;
   }
   els.setupSaveBtn.disabled = true;
@@ -678,7 +678,7 @@ els.settingsRevealBtn.addEventListener('click', () => {
 
 els.settingsTestBtn.addEventListener('click', async () => {
   const apiKey = els.settingsApiKey.value.trim();
-  const model = els.settingsModel.value.trim() || 'gemini-2.5-flash';
+  const model = els.settingsModel.value.trim() || DEFAULT_MODEL;
   els.settingsTestBtn.disabled = true;
   els.settingsTestStatus.textContent = 'Testing…';
   els.settingsTestStatus.className = 'inline-status';
@@ -697,7 +697,7 @@ els.demoModeBtn.addEventListener('click', () => {
   els.thresholdValue.value = '5';
   els.thresholdUnit.value = 'sec';
   highlightPresetChip(5);
-  showBanner(els.settingsBanner, 'Demo mode selected (5s threshold, genuine Gemini classification). Click Save settings.', 'success');
+  showBanner(els.settingsBanner, 'Demo mode selected (5s threshold, genuine OpenAI classification). Click Save settings.', 'success');
 });
 
 els.thresholdPresets.addEventListener('click', (e) => {
@@ -741,7 +741,7 @@ els.saveSettingsBtn.addEventListener('click', async () => {
 
   const payload = {
     apiKey: els.settingsApiKey.value.trim(),
-    model: els.settingsModel.value.trim() || 'gemini-2.5-flash',
+    model: els.settingsModel.value.trim() || DEFAULT_MODEL,
     distractionThresholdSec,
     breakDurationSec,
     inPageIntervention: els.toggleInPage.checked,
