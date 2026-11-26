@@ -471,7 +471,7 @@ async function beginEvaluatingTab(tab, windowId, contextOverride = null) {
   await withStateLock(async () => {
     const session = await getSession();
     const settings = await getSettings();
-    if (!session) {
+    if (!session || session.status !== 'active') {
       return;
     }
 
@@ -938,120 +938,80 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 
 // ---------- Tab, Window & Idle Listeners ----------
 
-chrome.tabs.onActivated.addListener(async (activeInfo) => {
-  const session = await getSession();
-  if (!session || session.status !== 'active') {
+function isAutomaticallyPaused(session) {
+  return session.status === 'paused' &&
+    (session.pauseReason === 'window_blur' || session.pauseReason === 'idle');
+}
+
+// Call under the state lock so focus, idle and tab events use the same session state.
+async function updateAutomaticPause(session, settings, activeTabInfo, canPause) {
+  const wasPaused = isAutomaticallyPaused(session);
+  if (!wasPaused && (session.status !== 'active' || !canPause)) {
     return;
   }
-  try {
-    const win = await chrome.windows.get(activeInfo.windowId);
-    if (!win.focused) {
-      return;
-    }
-    const tab = await chrome.tabs.get(activeInfo.tabId);
-    await requestContextAndEvaluate(tab, activeInfo.windowId);
-  } catch {
-    // Tab may have closed before evaluation
+
+  const idleState = activeTabInfo && await chrome.idle.queryState(LIMITS.IDLE_DETECTION_SEC);
+  const reason = !activeTabInfo ? 'window_blur' : (idleState === 'active' ? null : 'idle');
+
+  if (reason && (!canPause || (wasPaused && session.pauseReason === reason))) {
+    return;
   }
+  if (!reason && !wasPaused) {
+    return;
+  }
+
+  accountElapsedTime(session);
+  session.status = reason ? 'paused' : 'active';
+  session.pauseReason = reason;
+  await saveSession(session);
+  await updateBadge(session, settings);
+  if (reason) {
+    await syncContentScriptTimer(session, settings);
+  }
+  broadcastStateToPopup(session, settings);
+}
+
+async function refreshTracking({ tabId, canPause = false } = {}) {
+  const activeTabInfo = await withStateLock(async () => {
+    const session = await getSession();
+    if (!session || (session.status !== 'active' && !isAutomaticallyPaused(session))) {
+      return null;
+    }
+
+    const focused = await getActiveFocusedTab();
+    if (tabId !== undefined && focused?.tab.id !== tabId) {
+      return null;
+    }
+    const settings = await getSettings();
+    await updateAutomaticPause(session, settings, focused, canPause);
+    return session.status === 'active' ? focused : null;
+  });
+
+  if (activeTabInfo) {
+    await requestContextAndEvaluate(activeTabInfo.tab, activeTabInfo.windowId);
+  }
+}
+
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  await refreshTracking({ tabId });
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (!tab.active) {
-    return;
-  }
-  if (!changeInfo.url && !changeInfo.title && changeInfo.status !== 'complete') {
-    return;
-  }
-  const session = await getSession();
-  if (!session || session.status !== 'active') {
-    return;
-  }
-  try {
-    const win = await chrome.windows.get(tab.windowId);
-    if (!win.focused) {
-      return;
-    }
-    if (changeInfo.status === 'complete' || changeInfo.url) {
-      await requestContextAndEvaluate(tab, tab.windowId);
-    }
-  } catch {
-    // Ignore transient tab errors
+  if (tab.active && (changeInfo.url || changeInfo.status === 'complete')) {
+    await refreshTracking({ tabId });
   }
 });
 
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
-  let shouldEvaluate = null;
-  await withStateLock(async () => {
-    const session = await getSession();
-    const settings = await getSettings();
-    if (!session) {
-      return;
-    }
-    const now = Date.now();
-    accountElapsedTime(session, now);
-
-    if (windowId === chrome.windows.WINDOW_ID_NONE) {
-      if (session.status === 'active') {
-        session.status = 'paused';
-        session.pauseReason = 'window_blur';
-        await saveSession(session);
-        await updateBadge(session, settings);
-        await syncContentScriptTimer(session, settings);
-        broadcastStateToPopup(session, settings);
-      }
-    } else if (session.status === 'paused' && session.pauseReason === 'window_blur') {
-      session.status = 'active';
-      session.pauseReason = null;
-      await saveSession(session);
-      await updateBadge(session, settings);
-      broadcastStateToPopup(session, settings);
-      shouldEvaluate = await getActiveFocusedTab();
-    } else if (session.status === 'active') {
-      shouldEvaluate = await getActiveFocusedTab();
-    }
-  });
-
-  if (shouldEvaluate) {
-    await requestContextAndEvaluate(shouldEvaluate.tab, shouldEvaluate.windowId);
+  if (windowId === chrome.windows.WINDOW_ID_NONE) {
+    // Chrome can briefly report no focused window during a tab or window transition.
+    await new Promise((resolve) => setTimeout(resolve, 200));
   }
+  await refreshTracking({ canPause: true });
 });
 
-chrome.idle.onStateChanged.addListener(async (newState) => {
-  let shouldEvaluate = null;
-  await withStateLock(async () => {
-    const session = await getSession();
-    const settings = await getSettings();
-    if (!session) {
-      return;
-    }
-    const now = Date.now();
-    accountElapsedTime(session, now);
-
-    if (newState === 'idle' || newState === 'locked') {
-      if (session.status === 'active') {
-        session.status = 'paused';
-        session.pauseReason = 'idle';
-        await saveSession(session);
-        await updateBadge(session, settings);
-        await syncContentScriptTimer(session, settings);
-        broadcastStateToPopup(session, settings);
-      }
-    } else if (newState === 'active' && session.status === 'paused' && session.pauseReason === 'idle') {
-      const activeInfo = await getActiveFocusedTab();
-      if (activeInfo) {
-        session.status = 'active';
-        session.pauseReason = null;
-        await saveSession(session);
-        await updateBadge(session, settings);
-        broadcastStateToPopup(session, settings);
-        shouldEvaluate = activeInfo;
-      }
-    }
-  });
-
-  if (shouldEvaluate) {
-    await requestContextAndEvaluate(shouldEvaluate.tab, shouldEvaluate.windowId);
-  }
+chrome.idle.onStateChanged.addListener(async () => {
+  await refreshTracking({ canPause: true });
 });
 
 // ---------- Message Router ----------
@@ -1092,10 +1052,18 @@ async function handleMessage(message, sender) {
 
   switch (message.type) {
     case MESSAGES.GET_STATE: {
-      return await withStateLock(async () => {
+      let resumedTab = null;
+      const result = await withStateLock(async () => {
         const session = await getSession();
         const settings = await getSettings();
         const lastSummary = await getLastSummary();
+        if (session && isAutomaticallyPaused(session)) {
+          const focused = await getActiveFocusedTab();
+          await updateAutomaticPause(session, settings, focused, false);
+          if (session.status === 'active') {
+            resumedTab = focused;
+          }
+        }
         if (session) {
           accountElapsedTime(session, Date.now());
           await maybeTriggerIntervention(session, settings);
@@ -1117,6 +1085,10 @@ async function handleMessage(message, sender) {
           lastSummary
         };
       });
+      if (resumedTab) {
+        requestContextAndEvaluate(resumedTab.tab, resumedTab.windowId);
+      }
+      return result;
     }
 
     case MESSAGES.SAVE_SETTINGS: {
