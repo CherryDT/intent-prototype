@@ -455,8 +455,15 @@ function broadcastStateToPopup(session, settings, lastSummary = null) {
 async function getActiveFocusedTab() {
   try {
     const win = await chrome.windows.getLastFocused({ populate: true });
-    if (!win || !win.focused || !Array.isArray(win.tabs)) {
+    if (!win || win.state === 'minimized' || !Array.isArray(win.tabs)) {
       return null;
+    }
+    if (!win.focused) {
+      // The toolbar popup can take focus from its browser window.
+      const popups = await chrome.runtime.getContexts?.({ contextTypes: ['POPUP'] });
+      if (!popups?.length) {
+        return null;
+      }
     }
     const activeTab = win.tabs.find((t) => t.active);
     return activeTab ? { tab: activeTab, windowId: win.id } : null;
